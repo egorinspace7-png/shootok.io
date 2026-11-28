@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>2D Online Shooter</title>
+<style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+        background: #111;
+        color: #eee;
+        font-family: 'Segoe UI', Arial, sans-serif;
+        overflow: hidden;
+        user-select: none;
+    }
+    canvas { display: block; background: #2a2a2a; cursor: crosshair; }
+
+    /* Меню */
+    #menu {
+        position: fixed; inset: 0;
+        background: linear-gradient(135deg, #1a1a2e, #16213e);
+        display: flex; flex-direction: column;
+        align-items: center; justify-content: center;
+        z-index: 10;
+    }
+    #menu h1 {
+        font-size: 64px;
+        background: linear-gradient(90deg, #ff416c, #ff4b2b);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin-bottom: 10px;
+    }
+    #menu p { color: #aaa; margin-bottom: 40px; font-size: 18px; }
+    #playBtn {
+        padding: 18px 60px;
+        font-size: 24px;
+        background: linear-gradient(90deg, #ff416c, #ff4b2b);
+        color: white; border: none; border-radius: 50px;
+        cursor: pointer; font-weight: bold;
+        transition: transform 0.2s, box-shadow 0.2s;
+    }
+    #playBtn:hover {
+        transform: scale(1.05);
+        box-shadow: 0 10px 30px rgba(255, 65, 108, 0.5);
+    }
+    .controls {
+        margin-top: 40px;
+        color: #888;
+        text-align: center;
+        line-height: 1.8;
+    }
+    .controls b { color: #ff416c; }
+
+    /* HUD */
+    #hud {
+        position: fixed;
+        bottom: 20px; left: 20px;
+        background: rgba(0,0,0,0.6);
+        padding: 15px 20px;
+        border-radius: 10px;
+        border: 1px solid #333;
+        display: none;
+    }
+    .hp-bar {
+        width: 250px; height: 20px;
+        background: #333; border-radius: 10px;
+        overflow: hidden; margin-bottom: 10px;
+    }
+    .hp-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #ff416c, #ff4b2b);
+        transition: width 0.2s;
+    }
+    .weapon-info { font-size: 16px; color: #ddd; }
+    .weapon-slots { display: flex; gap: 8px; margin-top: 8px; }
+    .weapon-slot {
+        padding: 6px 12px;
+        background: #222;
+        border: 1px solid #444;
+        border-radius: 5px;
+        font-size: 13px;
+        color: #888;
+    }
+    .weapon-slot.active {
+        background: #ff416c;
+        color: white;
+        border-color: #ff416c;
+    }
+
+    /* Смерть */
+    #deathScreen {
+        position: fixed; inset: 0;
+        background: rgba(150, 0, 0, 0.4);
+        display: none;
+        align-items: center; justify-content: center;
+        flex-direction: column;
+        z-index: 5;
+    }
+    #deathScreen h2 {
+        font-size: 72px; color: #fff;
+        text-shadow: 0 0 20px #f00;
+    }
+    #deathScreen p { color: #ddd; margin-top: 10px; }
+
+    /* Мини-карта */
+    #minimap {
+        position: fixed;
+        top: 20px; right: 20px;
+        width: 180px; height: 180px;
+        background: rgba(0,0,0,0.6);
+        border: 1px solid #444;
+        border-radius: 5px;
+        display: none;
+    }
+</style>
+</head>
+<body>
+
+<!-- МЕНЮ -->
+<div id="menu">
+    <h1>⚔ 2D SHOOTER ⚔</h1>
+    <p>Онлайн мультиплеер</p>
+    <button id="playBtn">▶ ИГРАТЬ</button>
+    <div class="controls">
+        <b>WASD</b> — движение &nbsp;|&nbsp;
+        <b>Мышь</b> — прицел &nbsp;|&nbsp;
+        <b>ЛКМ</b> — стрельба<br>
+        <b>1 / 2 / 3</b> — смена оружия
+    </div>
+</div>
+
+<!-- ИГРОВОЕ ПОЛЕ -->
+<canvas id="game"></canvas>
+<canvas id="minimap" width="180" height="180"></canvas>
+
+<!-- HUD -->
+<div id="hud">
+    <div class="hp-bar"><div class="hp-fill" id="hpFill"></div></div>
+    <div class="weapon-info" id="weaponInfo">Пистолет</div>
+    <div class="weapon-slots">
+        <div class="weapon-slot active" data-w="pistol">1. Пистолет</div>
+        <div class="weapon-slot" data-w="shotgun">2. Дробовик</div>
+        <div class="weapon-slot" data-w="sniper">3. Снайперка</div>
+    </div>
+</div>
+
+<!-- ЭКРАН СМЕРТИ -->
+<div id="deathScreen">
+    <h2>ВЫ УБИТЫ</h2>
+    <p>Респаун через несколько секунд...</p>
+</div>
+
+<script>
+// ========== НАСТРОЙКИ ==========
+const MAP_SIZE = 1000;
+const PLAYER_RADIUS = 15;
+
+// ========== ЭЛЕМЕНТЫ ==========
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const minimap = document.getElementById('minimap');
+const mctx = minimap.getContext('2d');
+const menu = document.getElementById('menu');
+const hud = document.getElementById('hud');
+const deathScreen = document.getElementById('deathScreen');
+const hpFill = document.getElementById('hpFill');
+const weaponInfo = document.getElementById('weaponInfo');
+const weaponSlots = document.querySelectorAll('.weapon-slot');
+
+let W = canvas.width = window.innerWidth;
+let H = canvas.height = window.innerHeight;
+window.addEventListener('resize', () => {
+    W = canvas.width = window.innerWidth;
+    H = canvas.height = window.innerHeight;
+});
+
+// ========== СОЕДИНЕНИЕ ==========
+let ws;
+let myId = null;
+const players = new Map();
+const bullets = [];
+const keys = {};
+let mouseX = 0, mouseY = 0;
+let mouseDown = false;
+let currentWeapon = 'pistol';
+let alive = true;
+
+const WEAPONS = {
+    pistol:  { name: 'Пистолет' },
+    shotgun: { name: 'Дробовик' },
+    sniper:  { name: 'Снайперка' }
+};
+
+function connect() {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    ws = new WebSocket(`${proto}://${location.host}`);
+
+    ws.onopen = () => console.log('✅ Подключено к серверу');
+
+    ws.onmessage = (e) => {
+        const data = JSON.parse(e.data);
+        if (data.type === 'welcome') {
+            myId = data.id;
+        } else if (data.type === 'state') {
+            // Обновляем игроков
+            const newIds = new Set();
+            for (const p of data.players) {
+                newIds.add(p.id);
+                players.set(p.id, p);
+                if (p.id === myId) {
+                    alive = p.alive;
+                    deathScreen.style.display = p.alive ? 'none' : 'flex';
+                    hpFill.style.width = p.hp + '%';
+                }
+            }
+            // Удаляем отсутствующих
+            for (const id of players.keys()) {
+                if (!newIds.has(id)) players.delete(id);
+            }
+            // Обновляем пули
+            bullets.length = 0;
+            for (const b of data.bullets) bullets.push(b);
+        }
+    };
+
+    ws.onclose = () => {
+        console.log('❌ Отключено. Переподключение...');
+        setTimeout(connect, 2000);
+    };
+}
+
+// ========== УПРАВЛЕНИЕ ==========
+document.addEventListener('keydown', (e) => {
+    keys[e.key.toLowerCase()] = true;
+    if (e.key === '1') switchWeapon('pistol');
+    if (e.key === '2') switchWeapon('shotgun');
+    if (e.key === '3') switchWeapon('sniper');
+});
+document.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+
+canvas.addEventListener('mousemove', (e) => {
+    mouseX = e.clientX;
+    mouseY = e.clientY;
+});
+canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 0) mouseDown = true;
+});
+canvas.addEventListener('mouseup', (e) => {
+    if (e.button === 0) mouseDown = false;
+});
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+function switchWeapon(w) {
+    if (currentWeapon !== w) {
+        currentWeapon = w;
+        ws.send(JSON.stringify({ type: 'weapon', weapon: w }));
+        weaponInfo.textContent = WEAPONS[w].name;
+        weaponSlots.forEach(s => s.classList.toggle('active', s.dataset.w === w));
+    }
+}
+
+// ========== МЕНЮ ==========
+document.getElementById('playBtn').addEventListener('click', () => {
+    menu.style.display = 'none';
+    hud.style.display = 'block';
+    minimap.style.display = 'block';
+    connect();
+    requestAnimationFrame(gameLoop);
+    setInterval(sendInput, 1000 / 30); // 30 раз в сек отправляем ввод
+});
+
+// ========== ОТПРАВКА ВВОДА ==========
+function sendInput() {
+    if (!ws || ws.readyState !== 1) return;
+    const me = players.get(myId);
+    if (!me) return;
+
+    // Движение
+    let vx = 0, vy = 0;
+    if (keys['w']) vy -= 1;
+    if (keys['s']) vy += 1;
+    if (keys['a']) vx -= 1;
+    if (keys['d']) vx += 1;
+    if (vx || vy) {
+        ws.send(JSON.stringify({ type: 'move', vx, vy }));
+    }
+
+    // Прицел (угол относительно игрока на экране)
+    const centerX = W / 2;
+    const centerY = H / 2;
+    const angle = Math.atan2(mouseY - centerY, mouseX - centerX);
+    ws.send(JSON.stringify({ type: 'aim', angle }));
+
+    // Стрельба
+    if (mouseDown && alive) {
+        ws.send(JSON.stringify({ type: 'shoot' }));
+    }
+}
+
+// ========== РЕНДЕР ==========
+function drawGrid(camX, camY) {
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 1;
+    const step = 50;
+    const startX = Math.floor(camX / step) * step;
+    const startY = Math.floor(camY / step) * step;
+    for (let x = startX; x < camX + W + step; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x - camX, 0);
+        ctx.lineTo(x - camX, H);
+        ctx.stroke();
+    }
+    for (let y = startY; y < camY + H + step; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(0, y - camY);
+        ctx.lineTo(W, y - camY);
+        ctx.stroke();
+    }
+}
+
+function drawPlayer(p, camX, camY) {
+    if (!p.alive) return;
+    const x = p.x - camX;
+    const y = p.y - camY;
+    if (x < -50 || x > W + 50 || y < -50 || y > H + 50) return;
+
+    // Тело
+    ctx.beginPath();
+    ctx.arc(x, y, PLAYER_RADIUS, 0, Math.PI * 2);
+    ctx.fillStyle = p.color;
+    ctx.fill();
+    ctx.strokeStyle = p.id === myId ? '#fff' : '#000';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Направление (дуло)
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(p.angle) * (PLAYER_RADIUS + 10),
+               y + Math.sin(p.angle) * (PLAYER_RADIUS + 10));
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Имя и HP
+    ctx.fillStyle = '#fff';
+    ctx.font = '12px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText(p.name, x, y - PLAYER_RADIUS - 15);
+    // Полоска HP над игроком
+    const barW = 40;
+    ctx.fillStyle = '#333';
+    ctx.fillRect(x - barW/2, y - PLAYER_RADIUS - 10, barW, 4);
+    ctx.fillStyle = p.hp > 50 ? '#4caf50' : p.hp > 25 ? '#ff9800' : '#f44336';
+    ctx.fillRect(x - barW/2, y - PLAYER_RADIUS - 10, barW * (p.hp / 100), 4);
+}
+
+function drawBullet(b, camX, camY) {
+    const x = b.x - camX;
+    const y = b.y - camY;
+    if (x < -20 || x > W + 20 || y < -20 || y > H + 20) return;
+    ctx.beginPath();
+    ctx.arc(x, y, b.size, 0, Math.PI * 2);
+    ctx.fillStyle = b.color;
+    ctx.fill();
+    ctx.shadowColor = b.color;
+    ctx.shadowBlur = 10;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+}
+
+function drawMinimap() {
+    mctx.fillStyle = '#1a1a1a';
+    mctx.fillRect(0, 0, 180, 180);
+    const scale = 180 / MAP_SIZE;
+
+    // Игроки
+    for (const p of players.values()) {
+        if (!p.alive) continue;
+        mctx.fillStyle = p.id === myId ? '#fff' : p.color;
+        mctx.beginPath();
+        mctx.arc(p.x * scale, p.y * scale, p.id === myId ? 3 : 2, 0, Math.PI * 2);
+        mctx.fill();
+    }
+}
+
+function gameLoop() {
+    ctx.fillStyle = '#2a2a2a';
+    ctx.fillRect(0, 0, W, H);
+
+    const me = players.get(myId);
+    let camX = 0, camY = 0;
+    if (me) {
+        camX = me.x - W / 2;
+        camY = me.y - H / 2;
+        camX = Math.max(0, Math.min(MAP_SIZE - W, camX));
+        camY = Math.max(0, Math.min(MAP_SIZE - H, camY));
+    }
+
+    // Границы карты
+    ctx.strokeStyle = '#ff416c';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(-camX, -camY, MAP_SIZE, MAP_SIZE);
+
+    drawGrid(camX, camY);
+
+    // Пули
+    for (const b of bullets) drawBullet(b, camX, camY);
+
+    // Игроки
+    for (const p of players.values()) drawPlayer(p, camX, camY);
+
+    // Прицел
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(mouseX, mouseY, 10, 0, Math.PI * 2);
+    ctx.moveTo(mouseX - 15, mouseY); ctx.lineTo(mouseX + 15, mouseY);
+    ctx.moveTo(mouseX, mouseY - 15); ctx.lineTo(mouseX, mouseY + 15);
+    ctx.stroke();
+
+    drawMinimap();
+
+    requestAnimationFrame(gameLoop);
+}
+</script>
+</body>
+</html>
